@@ -1,0 +1,20 @@
+{
+  "name": "クレカきろく帳",
+  "short_name": "クレカきろく",
+  "description": "クレジットカードの決済をカードごとに記録・累計して確認するアプリ",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#e6f8ed",
+  "theme_color": "#3db37a",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  }
+}

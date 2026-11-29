@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>🐸 クレカきろく帳</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="theme-color" content="#3db37a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="クレカきろく帳">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+</head>
+<body>
+<div class="app">
+
+  <header class="app-header">
+    <div class="top-row">
+      <button type="button" class="chip-btn" id="settings-btn">⚙️ 設定</button>
+    </div>
+    <h1><span class="emoji-wobble">🐸</span> クレカきろく帳 <span class="emoji-wobble">🍀</span></h1>
+    <p class="tagline">カードの決済を、ぜんぶまとめてかんたん確認</p>
+  </header>
+
+  <!-- ================= 累計 ================= -->
+  <section id="screen-summary" class="screen active">
+    <div class="period-bar">
+      <div class="seg">
+        <button type="button" class="seg-btn active" data-mode="month">月別</button>
+        <button type="button" class="seg-btn" data-mode="all">全期間</button>
+      </div>
+      <div class="month-nav" id="month-nav">
+        <button type="button" class="round-btn" id="prev-month" title="前の月">◀</button>
+        <span id="month-label"></span>
+        <button type="button" class="round-btn" id="next-month" title="次の月">▶</button>
+      </div>
+    </div>
+
+    <div class="card total-card">
+      <div class="total-label" id="total-label"></div>
+      <div class="total-amount" id="total-amount">¥0</div>
+      <div class="total-meta">
+        <span class="pill" id="total-count">0件</span>
+        <span class="pill warn" id="total-unchecked"></span>
+      </div>
+      <div class="share-bar" id="share-bar"></div>
+    </div>
+
+    <div class="card">
+      <h2>💳 カード別の累計 <span class="h2-sub">タップで明細をしぼりこみ</span></h2>
+      <ul class="card-totals" id="card-totals"></ul>
+    </div>
+
+    <div class="card" id="history-card">
+      <h2><span id="history-title">🧾 決済の明細</span> <span class="h2-sub" id="history-sub"></span></h2>
+      <div class="filter-row" id="filter-row"></div>
+      <label class="toggle-line" id="unchecked-toggle"><input type="checkbox" id="only-unchecked"> 未確認だけ表示</label>
+      <div id="history"></div>
+      <div class="empty-state" id="empty-first" hidden>
+        <span class="big">🌱</span>
+        まだ決済が登録されていません。<br>
+        下の「✏️ 入力」か「📩 メール」から追加してね
+      </div>
+      <p class="hint" id="no-history" hidden>この条件の決済はありません 🌱</p>
+      <p class="hint" id="history-hint">◯ をタップすると「明細と照合済み ✓」に。<br>行をタップすると編集できます</p>
+    </div>
+  </section>
+
+  <!-- ================= 入力 ================= -->
+  <section id="screen-input" class="screen">
+    <div class="card">
+      <h2>💳 どのカードで払った？</h2>
+      <div class="card-picker" id="card-picker"></div>
+      <div class="selected-line" id="selected-line"></div>
+    </div>
+
+    <button type="button" class="voice-all-btn" id="voice-all-btn">
+      <span class="voice-icon">🎙️</span>
+      <span><b>まとめて音声入力</b><small>例：「きのう スーパーで 3,280円」</small></span>
+    </button>
+
+    <div class="card">
+      <h2>✏️ 決済の内容</h2>
+      <div class="form-row">
+        <label for="date-input">📅 決済日</label>
+        <div class="input-with-mic">
+          <input type="date" id="date-input">
+          <button type="button" class="mic-btn" data-field="date" title="音声で決済日を入力">🎤</button>
+        </div>
+        <div class="quick-chips">
+          <button type="button" class="mini-chip" data-days="0">今日</button>
+          <button type="button" class="mini-chip" data-days="1">昨日</button>
+          <button type="button" class="mini-chip" data-days="2">おととい</button>
+        </div>
+      </div>
+      <div class="form-row">
+        <label for="amount-input">💴 金額</label>
+        <div class="input-with-mic">
+          <div class="yen-wrap"><span>¥</span><input type="number" id="amount-input" min="0" inputmode="numeric" placeholder="3280"></div>
+          <button type="button" class="mic-btn" data-field="amount" title="音声で金額を入力">🎤</button>
+        </div>
+      </div>
+      <div class="form-row">
+        <label for="item-input">🛍️ 購入品目</label>
+        <div class="input-with-mic">
+          <input type="text" id="item-input" placeholder="例：スーパー 食料品" maxlength="60">
+          <button type="button" class="mic-btn" data-field="item" title="音声で購入品目を入力">🎤</button>
+        </div>
+        <div class="quick-chips" id="item-chips"></div>
+      </div>
+      <button type="button" class="primary-btn" id="add-btn">＋ 追加する</button>
+    </div>
+    <p class="hint">🎤 を押して話すと、その項目だけ音声で入力できます</p>
+  </section>
+
+  <!-- ================= メール ================= -->
+  <section id="screen-mail" class="screen">
+    <div class="card">
+      <h2>📩 カード会社のメールから読み取り</h2>
+      <p class="desc">「カードご利用のお知らせ」メールの本文をコピーして、下に貼り付けてください。<b>決済日・金額・利用先・カード</b>を自動で読み取ります。</p>
+      <div class="chip-row">
+        <button type="button" class="chip-btn" id="paste-btn">📋 貼り付け</button>
+        <button type="button" class="chip-btn" id="clear-mail-btn">🧹 クリア</button>
+      </div>
+      <textarea id="mail-text" rows="9" placeholder="ここにメール本文を貼り付け…"></textarea>
+      <button type="button" class="primary-btn" id="parse-btn">🔍 読み取る</button>
+    </div>
+
+    <div class="card" id="parse-result" hidden>
+      <h2>✨ 読み取り結果 <span class="pill" id="parse-count"></span></h2>
+      <div id="parsed-list"></div>
+      <button type="button" class="primary-btn" id="add-parsed-btn">＋ 追加する</button>
+    </div>
+
+    <div class="card tip-card">
+      <h2>💡 もっとラクに読み取るには</h2>
+      <ol>
+        <li>このアプリを<b>ホーム画面に追加</b>（Android の Chrome）</li>
+        <li>メールアプリで本文を選んで「<b>共有</b>」</li>
+        <li>共有先から「<b>クレカきろく帳</b>」を選ぶと、自動で読み取ります</li>
+      </ol>
+    </div>
+  </section>
+
+</div>
+
+<nav class="bottom-nav">
+  <button type="button" class="active" data-screen="summary"><span class="ico">📊</span>累計<b class="nav-badge" id="nav-badge" hidden></b></button>
+  <button type="button" data-screen="input"><span class="ico">✏️</span>入力</button>
+  <button type="button" data-screen="mail"><span class="ico">📩</span>メール</button>
+</nav>
+
+<!-- 音声入力シート -->
+<div class="sheet-backdrop" id="voice-sheet" hidden>
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="voice-orb">🎙️</div>
+    <div class="voice-title" id="voice-title">聞き取り中…</div>
+    <div class="voice-target" id="voice-target"></div>
+    <div class="voice-wave"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="voice-transcript" id="voice-transcript"></div>
+    <div class="voice-result" id="voice-result"></div>
+    <p class="voice-note" id="voice-note"></p>
+    <div class="nav-row">
+      <button type="button" class="secondary-btn" id="voice-alt">やめる</button>
+      <button type="button" class="primary-btn" id="voice-done" disabled>✅ 入力する</button>
+    </div>
+  </div>
+</div>
+
+<!-- 決済の編集シート -->
+<div class="sheet-backdrop" id="edit-sheet" hidden>
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <h2>✏️ 決済を編集</h2>
+    <div class="mini-pick wrap" id="edit-cards"></div>
+    <div class="form-row">
+      <label for="edit-date">📅 決済日</label>
+      <input type="date" id="edit-date">
+    </div>
+    <div class="form-row">
+      <label for="edit-amount">💴 金額</label>
+      <div class="yen-wrap"><span>¥</span><input type="number" id="edit-amount" min="0" inputmode="numeric"></div>
+    </div>
+    <div class="form-row">
+      <label for="edit-item">🛍️ 購入品目</label>
+      <input type="text" id="edit-item" maxlength="60">
+    </div>
+    <label class="toggle-line big"><input type="checkbox" id="edit-checked"> 明細と照合済み</label>
+    <div class="nav-row">
+      <button type="button" class="secondary-btn danger" id="edit-delete">🗑️ 削除</button>
+      <button type="button" class="primary-btn" id="edit-save">💾 保存</button>
+    </div>
+    <button type="button" class="text-btn" id="edit-cancel">閉じる</button>
+  </div>
+</div>
+
+<!-- 設定シート -->
+<div class="sheet-backdrop" id="settings-sheet" hidden>
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <h2>⚙️ 設定</h2>
+
+    <div class="sub-h">💳 カード（5枚）</div>
+    <p class="desc">名前と下4桁を変更できます。メールの読み取りでは、この名前でカードを判定します。</p>
+    <div id="settings-list"></div>
+    <div class="nav-row">
+      <button type="button" class="secondary-btn" id="settings-cancel">閉じる</button>
+      <button type="button" class="primary-btn" id="settings-save">💾 カードを保存</button>
+    </div>
+
+    <div class="sub-h">💾 データ</div>
+    <p class="desc">データはこの端末（ブラウザ）の中だけに保存されます。機種変更などに備えて、ときどきバックアップしてね。</p>
+    <div class="data-btns">
+      <button type="button" class="chip-btn" id="export-json">📤 バックアップを保存</button>
+      <button type="button" class="chip-btn" id="import-json">📥 バックアップから復元</button>
+      <button type="button" class="chip-btn" id="export-csv">📊 CSVで書き出し</button>
+      <button type="button" class="chip-btn danger" id="wipe-data">🗑️ 全データを削除</button>
+    </div>
+    <input type="file" id="import-file" accept="application/json,.json" hidden>
+    <p class="storage-note" id="storage-note"></p>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="parse.js"></script>
+<script src="app.js"></script>
+<script src="pwa-register.js"></script>
+</body>
+</html>
