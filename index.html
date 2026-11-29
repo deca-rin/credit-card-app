@@ -207,11 +207,12 @@
     <div class="sheet-handle"></div>
     <h2>⚙️ 設定</h2>
 
-    <div class="sub-h">💳 カード（5枚）</div>
-    <p class="desc">名前と下4桁を変更できます。メールの読み取りでは、この名前でカードを判定します。</p>
+    <div class="sub-h">💳 カード（<span id="settings-count">5枚</span>）</div>
+    <p class="desc">カードは1〜10枚まで追加・削除できます。カードの絵をタップすると色が変わります。メールの読み取りでは、この名前でカードを判定します。</p>
     <div id="settings-list"></div>
+    <button type="button" class="add-card-btn" id="add-card-btn">＋ カードを追加</button>
     <div class="nav-row">
-      <button type="button" class="secondary-btn" id="settings-cancel">閉じる</button>
+      <button type="button" class="secondary-btn" id="settings-cancel">キャンセル</button>
       <button type="button" class="primary-btn" id="settings-save">💾 カードを保存</button>
     </div>
 

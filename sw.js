@@ -1,4 +1,4 @@
-const CACHE_NAME = "kurekaki-v1";
+const CACHE_NAME = "kurekaki-v2";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",

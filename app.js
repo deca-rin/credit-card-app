@@ -4,7 +4,9 @@
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => [...document.querySelectorAll(s)];
 
-  // ---------- カード（5種類） ----------
+  // ---------- カード（1〜10枚。初期は5枚） ----------
+  const MAX_CARDS = 10;
+  const PALETTE = ['#5ccf9a', '#5cc3d6', '#b3d65a', '#f5a98f', '#b5a6ea', '#f2c45a', '#f39bbd', '#7ea6ea', '#e0a476', '#a3b0bd'];
   const DEFAULT_CARDS = [
     { id: 'c1', name: '楽天カード',     color: '#5ccf9a', aliases: ['楽天'] },
     { id: 'c2', name: '三井住友カード', color: '#5cc3d6', aliases: ['三井住友', 'SMBC', 'Vpass'] },
@@ -12,9 +14,24 @@
     { id: 'c4', name: 'dカード',        color: '#f5a98f', aliases: ['ドコモ', 'docomo'] },
     { id: 'c5', name: 'JCBカード',      color: '#b5a6ea', aliases: ['JCB'] },
   ];
-  const freshCards = () => DEFAULT_CARDS.map((c) => ({ ...c, defaultName: c.name, last4: '' }));
+  const DEFAULT_BY_ID = Object.fromEntries(DEFAULT_CARDS.map((c) => [c.id, c]));
+  // 保存データ1件分からカードを作る（初期カードなら別名も引き継ぐ）
+  function makeCard(src) {
+    const def = DEFAULT_BY_ID[src.id];
+    return {
+      id: src.id,
+      name: typeof src.name === 'string' && src.name.trim() ? src.name.trim().slice(0, 20) : (def ? def.name : 'カード'),
+      last4: typeof src.last4 === 'string' ? src.last4.replace(/\D/g, '').slice(0, 4) : '',
+      color: /^#[0-9a-f]{6}$/i.test(src.color) ? src.color : (def ? def.color : PALETTE[0]),
+      aliases: def ? def.aliases : [],
+      defaultName: def ? def.name : undefined,
+    };
+  }
+  const freshCards = () => DEFAULT_CARDS.map((c) => makeCard({ id: c.id }));
   let cards = freshCards();
   const cardById = (id) => cards.find((c) => c.id === id) || cards[0];
+  const newCardId = () => 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  const nextColor = (list) => PALETTE.find((p) => !list.some((c) => c.color === p)) || PALETTE[list.length % PALETTE.length];
 
   // ---------- helpers ----------
   const { ymd, addDays, toInt } = P;
@@ -56,23 +73,27 @@
   }
   function applyData(d) {
     if (!d || typeof d !== 'object' || !Array.isArray(d.txs)) throw new Error('not a backup');
-    cards = freshCards();
-    if (Array.isArray(d.cards)) {
-      d.cards.forEach((sc) => {
-        const c = cards.find((x) => x.id === sc.id);
-        if (!c) return;
-        if (typeof sc.name === 'string' && sc.name.trim()) c.name = sc.name.trim().slice(0, 20);
-        if (typeof sc.last4 === 'string') c.last4 = sc.last4.replace(/\D/g, '').slice(0, 4);
-      });
-    }
+    const seen = new Set();
+    const list = (Array.isArray(d.cards) ? d.cards : [])
+      .filter((c) => c && typeof c.id === 'string' && /^[\w-]{1,30}$/.test(c.id) && !seen.has(c.id) && seen.add(c.id))
+      .slice(0, MAX_CARDS);
+    cards = list.length ? list.map(makeCard) : freshCards();
     txs = d.txs.map(sanitizeTx).filter(Boolean);
     if (d.prefs && cards.some((c) => c.id === d.prefs.lastCard)) prefs.lastCard = d.prefs.lastCard;
   }
+  // カードが消えたときに、選択中のカードなどを有効なものに直す
+  function fixCardRefs() {
+    const has = (id) => cards.some((c) => c.id === id);
+    if (!has(prefs.lastCard)) prefs.lastCard = cards[0].id;
+    if (!has(selectedCard)) selectedCard = prefs.lastCard;
+    if (view.card !== 'all' && !has(view.card)) view.card = 'all';
+    parsed.forEach((p) => { if (!has(p.cardId)) { p.cardId = prefs.lastCard; p.autoCard = false; } });
+  }
   const snapshot = () => ({
     app: 'kurekaki',
-    version: 1,
+    version: 2,
     savedAt: new Date().toISOString(),
-    cards: cards.map(({ id, name, last4 }) => ({ id, name, last4 })),
+    cards: cards.map(({ id, name, last4, color }) => ({ id, name, last4, color })),
     txs,
     prefs,
   });
@@ -687,28 +708,84 @@
   });
 
   // ---------- 設定 ----------
-  function openSettings() {
-    $('#settings-list').innerHTML = cards.map((c) => `
-      <div class="set-row" data-card="${c.id}">
-        ${ccHTML(c)}
-        <input type="text" class="s-name" value="${esc(c.name)}" placeholder="カード名" maxlength="20">
-        <input type="text" class="s-l4" value="${esc(c.last4)}" maxlength="4" inputmode="numeric" placeholder="下4桁">
+  // 設定シートでは下書き（draft）を編集し、「保存」で確定する
+  let draft = [];
+  function renderSettingsCards() {
+    $('#settings-count').textContent = `${draft.length}枚`;
+    $('#settings-list').innerHTML = draft.map((c, i) => `
+      <div class="set-row" data-i="${i}">
+        <button type="button" class="cc-btn" title="タップで色を変える">${ccHTML(c)}</button>
+        <input type="text" class="s-name" data-k="name" value="${esc(c.name)}" placeholder="カード名" maxlength="20">
+        <input type="text" class="s-l4" data-k="last4" value="${esc(c.last4)}" maxlength="4" inputmode="numeric" placeholder="下4桁">
+        <button type="button" class="row-del" title="このカードを削除" ${draft.length <= 1 ? 'disabled' : ''}>×</button>
       </div>`).join('');
+    const full = draft.length >= MAX_CARDS;
+    $('#add-card-btn').disabled = full;
+    $('#add-card-btn').textContent = full ? `カードは${MAX_CARDS}枚までです` : '＋ カードを追加';
+  }
+  function openSettings() {
+    draft = cards.map((c) => ({ ...c }));
+    renderSettingsCards();
     $('#storage-note').textContent = `保存中の決済：${txs.length}件`;
     $('#settings-sheet').hidden = false;
   }
   const closeSettings = () => { $('#settings-sheet').hidden = true; };
   $('#settings-btn').addEventListener('click', openSettings);
   $('#settings-cancel').addEventListener('click', closeSettings);
+
+  $('#settings-list').addEventListener('input', (e) => {
+    const k = e.target.dataset.k;
+    if (!k) return;
+    draft[e.target.closest('.set-row').dataset.i][k] = e.target.value;
+  });
+  $('#settings-list').addEventListener('click', (e) => {
+    const row = e.target.closest('.set-row');
+    if (!row) return;
+    const i = Number(row.dataset.i);
+    if (e.target.closest('.cc-btn')) {
+      const c = draft[i];
+      c.color = PALETTE[(PALETTE.indexOf(c.color) + 1) % PALETTE.length];
+      renderSettingsCards();
+    } else if (e.target.closest('.row-del')) {
+      if (draft.length <= 1) return;
+      draft.splice(i, 1);
+      renderSettingsCards();
+    }
+  });
+  $('#add-card-btn').addEventListener('click', () => {
+    if (draft.length >= MAX_CARDS) return;
+    draft.push({ id: newCardId(), name: '', last4: '', color: nextColor(draft), aliases: [], defaultName: undefined });
+    renderSettingsCards();
+    const inputs = $$('#settings-list .s-name');
+    inputs[inputs.length - 1].focus();
+  });
+
   $('#settings-save').addEventListener('click', () => {
-    $$('.set-row').forEach((row) => {
-      const c = cardById(row.dataset.card);
-      c.name = row.querySelector('.s-name').value.trim().slice(0, 20) || c.name;
-      c.last4 = row.querySelector('.s-l4').value.replace(/\D/g, '').slice(0, 4);
+    const kept = new Set(draft.map((c) => c.id));
+    const lost = cards
+      .filter((c) => !kept.has(c.id))
+      .map((c) => ({ c, n: txs.filter((t) => t.cardId === c.id).length }))
+      .filter((x) => x.n > 0);
+    if (lost.length) {
+      const lines = lost.map((x) => `・${x.c.name}：${x.n}件`).join('\n');
+      if (!confirm(`削除するカードの決済も一緒に削除されます。\n${lines}\n元に戻せません。よろしいですか？`)) return;
+    }
+    draft.forEach((c, i) => {
+      c.name = String(c.name).trim().slice(0, 20) || `カード${i + 1}`;
+      c.last4 = String(c.last4).replace(/\D/g, '').slice(0, 4);
     });
+    const removedCount = cards.length - draft.filter((c) => cards.some((x) => x.id === c.id)).length;
+    const addedCount = draft.filter((c) => !cards.some((x) => x.id === c.id)).length;
+    cards = draft.map((c) => ({ ...c }));
+    txs = txs.filter((t) => kept.has(t.cardId));
+    fixCardRefs();
     closeSettings();
     commit();
-    toast('💾 カード設定を保存しました');
+    if (!$('#parse-result').hidden && parsed.length) renderParsed();
+    const parts = [];
+    if (addedCount) parts.push(`${addedCount}枚追加`);
+    if (removedCount) parts.push(`${removedCount}枚削除`);
+    toast(`💾 カード設定を保存しました${parts.length ? `（${parts.join('・')}）` : ''}`);
   });
 
   function download(name, content, type) {
@@ -760,6 +837,7 @@
       return toast('⚠️ バックアップファイルの形式が正しくありません');
     }
     selectedCard = prefs.lastCard;
+    fixCardRefs();
     closeSettings();
     commit();
     toast(`📥 ${txs.length}件を復元しました`);
