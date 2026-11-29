@@ -47,8 +47,8 @@
   const sum = (list) => list.reduce((a, t) => a + t.amount, 0);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const SOURCE = { voice: '🎤 音声', mail: '📩 メール', manual: '✏️ 手入力' };
-  const SOURCE_PLAIN = { voice: '音声', mail: 'メール', manual: '手入力' };
+  const SOURCE = { voice: '🎤 音声', mail: '📩 メール', photo: '📷 写真', manual: '✏️ 手入力' };
+  const SOURCE_PLAIN = { voice: '音声', mail: 'メール', photo: '写真', manual: '手入力' };
 
   // ---------- 保存（この端末の localStorage） ----------
   const STORE_KEY = 'kurekaki-v1';
@@ -87,7 +87,7 @@
     if (!has(prefs.lastCard)) prefs.lastCard = cards[0].id;
     if (!has(selectedCard)) selectedCard = prefs.lastCard;
     if (view.card !== 'all' && !has(view.card)) view.card = 'all';
-    parsed.forEach((p) => { if (!has(p.cardId)) { p.cardId = prefs.lastCard; p.autoCard = false; } });
+    reviews.forEach((r) => r.fixCards());
   }
   const snapshot = () => ({
     app: 'kurekaki',
@@ -600,65 +600,133 @@
     toast('🎤 入力しました。内容を確認して「追加する」を押してね');
   });
 
+  // ---------- 読み取り結果の確認リスト（メール・写真の明細書で共通） ----------
+  const reviews = [];
+
+  function toReviewItem(r, fallbackCard) {
+    const today = ymd(today0());
+    const known = r.cardId && cards.some((c) => c.id === r.cardId);
+    return {
+      include: true,
+      cardId: known ? r.cardId : fallbackCard,
+      autoCard: !!known,
+      date: r.date && r.date <= today ? r.date : today,
+      dateGuessed: !r.date || r.date > today,
+      amount: r.amount || 0,
+      item: String(r.item || '').slice(0, 60),
+    };
+  }
+
+  function createReview(o) {
+    let items = [];
+    function render() {
+      o.box.hidden = false;
+      if (!items.length) {
+        o.list.innerHTML = o.emptyHtml;
+        o.count.hidden = true;
+        o.addBtn.hidden = true;
+        return;
+      }
+      o.count.hidden = false;
+      o.count.textContent = `${items.length}件`;
+      o.addBtn.hidden = false;
+      o.list.innerHTML = items.map((p, i) => `
+        <div class="parsed-item ${p.include ? '' : 'off'}" data-i="${i}">
+          <div class="parsed-head">
+            <label class="inc"><input type="checkbox" data-k="include" ${p.include ? 'checked' : ''}> 追加する</label>
+            ${p.autoCard ? '<span class="pill">💡 カード判定OK</span>' : '<span class="pill warn">カードを選んでね</span>'}
+          </div>
+          <div class="mini-pick">
+            ${cards.map((c) => `<button type="button" class="f-chip is-card ${c.id === p.cardId ? 'active' : ''}" data-pick="${c.id}" style="--c:${c.color}"><span class="dot"></span>${esc(c.name)}</button>`).join('')}
+          </div>
+          <div class="parsed-grid">
+            <label>📅 決済日<input type="date" data-k="date" value="${p.date}" max="${ymd(today0())}"></label>
+            <label>💴 金額<input type="number" data-k="amount" inputmode="numeric" min="0" value="${p.amount || ''}"></label>
+            <label class="full">🛍️ 購入品目（利用先）<input type="text" data-k="item" maxlength="60" value="${esc(p.item)}"></label>
+          </div>
+          ${p.dateGuessed ? '<div class="dup-warn">📅 日付が読み取れなかったので、今日の日付にしています</div>' : ''}
+          ${!p.amount ? '<div class="dup-warn">💴 金額が読み取れませんでした。入力してください</div>' : ''}
+          ${p.amount && isDup(p) ? '<div class="dup-warn">⚠️ 同じ日付・金額・カードの決済がすでに登録されています（二重登録に注意）</div>' : ''}
+        </div>`).join('');
+      const n = items.filter((p) => p.include).length;
+      o.addBtn.textContent = n ? `＋ ${n}件を追加する` : '追加するものを選んでください';
+      o.addBtn.disabled = n === 0;
+    }
+    o.list.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-pick]');
+      if (!b) return;
+      const p = items[b.closest('.parsed-item').dataset.i];
+      p.cardId = b.dataset.pick;
+      p.autoCard = true;
+      render();
+    });
+    o.list.addEventListener('change', (e) => {
+      const k = e.target.dataset.k;
+      if (!k) return;
+      const p = items[e.target.closest('.parsed-item').dataset.i];
+      if (k === 'include') p.include = e.target.checked;
+      else if (k === 'amount') p.amount = toInt(e.target.value);
+      else if (k === 'date') { p.date = e.target.value; p.dateGuessed = false; }
+      else p.item = e.target.value;
+      render();
+    });
+    o.addBtn.addEventListener('click', () => {
+      const today = ymd(today0());
+      const ok = items.filter((p) => p.include && p.amount > 0 && p.date && p.date <= today);
+      if (!ok.length) return toast('💴 金額と日付が入っている決済を選んでください');
+      const now = Date.now();
+      ok.forEach((p, i) => txs.push({
+        id: newId(), date: p.date, cardId: p.cardId, amount: p.amount,
+        item: p.item.trim() || '（品目なし）', source: o.source, checked: false, created: now + i,
+      }));
+      const skipped = items.filter((p) => p.include).length - ok.length;
+      const firstDate = ok[0].date;
+      api.clear();
+      if (o.onAdded) o.onAdded();
+      commit();
+      toast(`${o.icon} ${ok.length}件を追加しました${skipped ? `（${skipped}件は金額か日付が無いため除外）` : ''}`, '一覧を見る', () => goToList(firstDate));
+    });
+    const api = {
+      show(rows, fallbackCard) {
+        items = rows.map((r) => toReviewItem(r, fallbackCard));
+        render();
+        o.box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      },
+      clear() {
+        items = [];
+        o.box.hidden = true;
+      },
+      // カードの追加・削除・名前変更のあとに呼ぶ
+      fixCards() {
+        items.forEach((p) => { if (!cards.some((c) => c.id === p.cardId)) { p.cardId = prefs.lastCard; p.autoCard = false; } });
+        if (!o.box.hidden && items.length) render();
+      },
+    };
+    reviews.push(api);
+    return api;
+  }
+
   // ---------- メール読み取り ----------
-  let parsed = [];
+  const mailReview = createReview({
+    box: $('#parse-result'),
+    list: $('#parsed-list'),
+    count: $('#parse-count'),
+    addBtn: $('#add-parsed-btn'),
+    source: 'mail',
+    icon: '📩',
+    emptyHtml: '<p class="hint">読み取れる決済が見つかりませんでした 🥲<br>メール本文をまるごと貼り付けてみてください</p>',
+    onAdded: () => { $('#mail-text').value = ''; },
+  });
 
   function runParse() {
     const raw = $('#mail-text').value;
     if (!raw.trim()) return toast('📩 メール本文を貼り付けてください');
-    const today = ymd(today0());
-    parsed = P.parseMail(raw, { cards, today: today0() }).map((r) => ({
-      include: true,
-      cardId: r.cardId || prefs.lastCard,
-      autoCard: !!r.cardId,
-      date: r.date && r.date <= today ? r.date : today,
-      dateGuessed: !r.date || r.date > today,
-      amount: r.amount,
-      item: r.item.slice(0, 60),
-    }));
-    renderParsed();
-    $('#parse-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-
-  function renderParsed() {
-    $('#parse-result').hidden = false;
-    if (!parsed.length) {
-      $('#parsed-list').innerHTML = '<p class="hint">読み取れる決済が見つかりませんでした 🥲<br>メール本文をまるごと貼り付けてみてください</p>';
-      $('#parse-count').hidden = true;
-      $('#add-parsed-btn').hidden = true;
-      return;
-    }
-    $('#parse-count').hidden = false;
-    $('#parse-count').textContent = `${parsed.length}件`;
-    $('#add-parsed-btn').hidden = false;
-    $('#parsed-list').innerHTML = parsed.map((p, i) => `
-      <div class="parsed-item ${p.include ? '' : 'off'}" data-i="${i}">
-        <div class="parsed-head">
-          <label class="inc"><input type="checkbox" data-k="include" ${p.include ? 'checked' : ''}> 追加する</label>
-          ${p.autoCard ? '<span class="pill">💡 カード判定OK</span>' : '<span class="pill warn">カードを選んでね</span>'}
-        </div>
-        <div class="mini-pick">
-          ${cards.map((c) => `<button type="button" class="f-chip is-card ${c.id === p.cardId ? 'active' : ''}" data-pick="${c.id}" style="--c:${c.color}"><span class="dot"></span>${esc(c.name)}</button>`).join('')}
-        </div>
-        <div class="parsed-grid">
-          <label>📅 決済日<input type="date" data-k="date" value="${p.date}" max="${ymd(today0())}"></label>
-          <label>💴 金額<input type="number" data-k="amount" inputmode="numeric" min="0" value="${p.amount || ''}"></label>
-          <label class="full">🛍️ 購入品目（利用先）<input type="text" data-k="item" maxlength="60" value="${esc(p.item)}"></label>
-        </div>
-        ${p.dateGuessed ? '<div class="dup-warn">📅 日付が読み取れなかったので、今日の日付にしています</div>' : ''}
-        ${!p.amount ? '<div class="dup-warn">💴 金額が読み取れませんでした。入力してください</div>' : ''}
-        ${p.amount && isDup(p) ? '<div class="dup-warn">⚠️ 同じ日付・金額・カードの決済がすでに登録されています（二重登録に注意）</div>' : ''}
-      </div>`).join('');
-    const n = parsed.filter((p) => p.include).length;
-    const b = $('#add-parsed-btn');
-    b.textContent = n ? `＋ ${n}件を追加する` : '追加するものを選んでください';
-    b.disabled = n === 0;
+    mailReview.show(P.parseMail(raw, { cards, today: today0() }), prefs.lastCard);
   }
 
   $('#clear-mail-btn').addEventListener('click', () => {
     $('#mail-text').value = '';
-    $('#parse-result').hidden = true;
-    parsed = [];
+    mailReview.clear();
   });
   $('#paste-btn').addEventListener('click', async () => {
     try {
@@ -671,40 +739,267 @@
     }
   });
   $('#parse-btn').addEventListener('click', runParse);
-  $('#parsed-list').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-pick]');
-    if (!b) return;
-    const p = parsed[b.closest('.parsed-item').dataset.i];
-    p.cardId = b.dataset.pick;
-    p.autoCard = true;
-    renderParsed();
+
+  // ---------- 写真の読み取り（ご自身の Google アカウントの文字認識） ----------
+  const OCR_STORE_KEY = 'kurekaki-ocr'; // 連携URLと合言葉（バックアップには含めない）
+  const OCR_DEMO = new URLSearchParams(location.search).get('ocr') === 'demo'; // 動作確認用
+  const OCR_MAX_EDGE = 2000;
+  const OCR_MAX_BYTES = 1.8 * 1024 * 1024; // Google の文字認識は 2MB まで
+  let ocrConf = { url: '', key: '' };
+  let ocrJob = null;
+
+  function loadOcrConf() {
+    try {
+      const v = JSON.parse(localStorage.getItem(OCR_STORE_KEY) || 'null');
+      if (v && typeof v.url === 'string') ocrConf = { url: v.url, key: String(v.key || '') };
+    } catch (_) { /* noop */ }
+  }
+  function saveOcrConf() {
+    try {
+      localStorage.setItem(OCR_STORE_KEY, JSON.stringify(ocrConf));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+  const ocrReady = () => OCR_DEMO || !!(ocrConf.url && ocrConf.key);
+  const validOcrUrl = (u) => /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/\s]+|macros)\/s\/[\w-]+\/(?:exec|dev)$/.test(u);
+
+  const OCR_ERRORS = {
+    bad_key: '合言葉が違います。⚙️ 設定の「合言葉」を確認してください',
+    no_drive: 'Google 側で「Drive API」が追加されていません（設定手順②）',
+    no_image: '写真を送れませんでした。もう一度お試しください',
+    network: 'Google につながりませんでした。電波の良いところでもう一度どうぞ',
+    not_json: 'Google から正しい返事がありませんでした。連携URLと「アクセスできるユーザー：全員」の設定を確認してください',
+    bad_image: '写真を読み込めませんでした。別の写真でお試しください',
+  };
+  const ocrErrorText = (code) => OCR_ERRORS[code] || `読み取りでエラーが起きました（${code}）`;
+
+  // Apps Script のウェブアプリを呼ぶ（text/plain で送ると事前確認なしで届く）
+  async function callGas(body, signal, conf = ocrConf) {
+    let res;
+    try {
+      res = await fetch(conf.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ ...body, key: conf.key }),
+        signal,
+      });
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw e;
+      throw new Error('network');
+    }
+    let data;
+    try { data = await res.json(); } catch (_) { throw new Error('not_json'); }
+    if (!data || !data.ok) throw new Error((data && data.error) || 'unknown');
+    return data;
+  }
+
+  function loadImage(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => resolve({ img, url });
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad_image')); };
+      img.src = url;
+    });
+  }
+  // 長い辺 2000px・2MB 未満の JPEG に縮める（文字が読める大きさは残す）
+  async function shrinkImage(file) {
+    const { img, url } = await loadImage(file);
+    const scale = Math.min(1, OCR_MAX_EDGE / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    let q = 0.85;
+    let blob;
+    do {
+      blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', q));
+      q -= 0.15;
+    } while (blob && blob.size > OCR_MAX_BYTES && q > 0.3);
+    if (!blob) throw new Error('bad_image');
+    return { blob, previewUrl: url };
+  }
+  const blobToBase64 = (blob) => new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result).split(',')[1]);
+    fr.onerror = () => reject(new Error('bad_image'));
+    fr.readAsDataURL(blob);
   });
-  $('#parsed-list').addEventListener('change', (e) => {
-    const k = e.target.dataset.k;
-    if (!k) return;
-    const p = parsed[e.target.closest('.parsed-item').dataset.i];
-    if (k === 'include') p.include = e.target.checked;
-    else if (k === 'amount') p.amount = toInt(e.target.value);
-    else if (k === 'date') { p.date = e.target.value; p.dateGuessed = false; }
-    else p.item = e.target.value;
-    renderParsed();
+
+  // ?ocr=demo のときだけ：Google を使わずサンプルの文字で流れを再現（動作確認用）
+  let demoOcrIdx = 0;
+  function demoOcr(signal) {
+    const d1 = addDays(today0(), -1);
+    const md = (n) => { const d = addDays(today0(), -n); return `${d.getMonth() + 1}/${String(d.getDate()).padStart(2, '0')}`; };
+    const samples = [
+      `スーパーみどり\n石垣店\nTEL 0980-00-0000\n${d1.getFullYear()}年${d1.getMonth() + 1}月${d1.getDate()}日 18:42\n牛乳 ¥198\n食パン ¥158\nお弁当 ¥498\n小計 ¥854\n(内消費税等 ¥63)\n合計 ¥854\nクレジット ¥854`,
+      `ご利用代金明細書\nご利用日 ご利用店名 利用者 支払区分 ご利用金額\n${md(20)} ドラッグストア わかば ご本人 1回 2,180\n${md(12)} ガソリンスタンド みどり ご本人 1回 5,120\n${md(5)} ネット通販 ご本人 1回 3,980\n今回ご請求額 11,280`,
+    ];
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => resolve(samples[demoOcrIdx++ % samples.length]), 1200);
+      if (signal) signal.addEventListener('abort', () => { clearTimeout(t); reject(new DOMException('aborted', 'AbortError')); });
+    });
+  }
+
+  const setStep = (step, state) => $$('#ocr-steps li').forEach((li) => { if (li.dataset.step === step) li.className = state; });
+  function openOcrSheet() {
+    $$('#ocr-steps li').forEach((li) => { li.className = ''; });
+    $('#ocr-title').textContent = '📷 写真を読み取っています…';
+    $('#ocr-note').textContent = OCR_DEMO ? '🧪 デモモード：サンプルの文字で動作を再現しています' : '';
+    $('#ocr-cancel').textContent = 'やめる';
+    $('#ocr-preview').hidden = true;
+    $('#ocr-sheet').hidden = false;
+  }
+  function closeOcrSheet() {
+    if (ocrJob) { ocrJob.abort(); ocrJob = null; }
+    $('#ocr-sheet').hidden = true;
+    const img = $('#ocr-preview');
+    if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
+    img.removeAttribute('src');
+  }
+  function failOcr(step, title, note) {
+    setStep(step, 'failed');
+    $('#ocr-title').textContent = title;
+    $('#ocr-note').textContent = note;
+    $('#ocr-cancel').textContent = '閉じる';
+  }
+
+  async function handlePhoto(file) {
+    if (!file) return;
+    if (!ocrReady()) {
+      toast('📷 先に ⚙️ 設定で「写真の読み取り」の連携をしてください', '設定を開く', () => {
+        openSettings();
+        $('#ocr-settings').scrollIntoView({ block: 'start' });
+      });
+      return;
+    }
+    if (file.type && !/^image\//.test(file.type)) return toast('📷 画像ファイルを選んでください');
+    if (ocrJob) ocrJob.abort();
+    const job = new AbortController();
+    ocrJob = job;
+    openOcrSheet();
+    let step = 'resize';
+    try {
+      setStep('resize', 'doing');
+      const { blob, previewUrl } = await shrinkImage(file);
+      if (job.signal.aborted) { URL.revokeObjectURL(previewUrl); return; }
+      $('#ocr-preview').src = previewUrl;
+      $('#ocr-preview').hidden = false;
+      setStep('resize', 'done');
+
+      step = 'ocr';
+      setStep('ocr', 'doing');
+      const text = OCR_DEMO
+        ? await demoOcr(job.signal)
+        : (await callGas({ action: 'ocr', mime: 'image/jpeg', image: await blobToBase64(blob) }, job.signal)).text || '';
+      if (job.signal.aborted) return;
+      setStep('ocr', 'done');
+
+      step = 'parse';
+      setStep('parse', 'doing');
+      const result = P.parsePhotoText(text, { cards, today: today0() });
+      setStep('parse', 'done');
+      ocrJob = null;
+      applyPhotoResult(text, result);
+    } catch (e) {
+      if (job.signal.aborted || (e && e.name === 'AbortError')) return;
+      ocrJob = null;
+      failOcr(step, 'うまくいきませんでした 🥲', ocrErrorText(e && e.message));
+    }
+  }
+
+  function applyPhotoResult(text, result) {
+    $('#ocr-raw-text').textContent = text.trim() || '（文字が見つかりませんでした）';
+    $('#ocr-raw').hidden = false;
+    $('#ocr-raw').open = false;
+
+    if (result.kind === 'statement') {
+      closeOcrSheet();
+      photoReview.show(result.rows, selectedCard);
+      toast(`🧾 明細を ${result.rows.length} 件読み取りました。確認して追加してね`);
+      return;
+    }
+    const r = result.receipt;
+    if (!r.amount && !r.date) {
+      failOcr('parse', 'うまく読み取れませんでした 🥲', text.trim()
+        ? '日付や金額が見つかりませんでした。明るい場所で、レシート全体を真上からもう一度撮ってみてください（読み取った文字は入力画面の下で確認できます）'
+        : '文字が見つかりませんでした。明るい場所で、真上からもう一度撮ってみてください');
+      return;
+    }
+    photoReview.clear();
+    if (r.cardId) { selectedCard = r.cardId; renderPicker(); }
+    flash('#date-input', r.date || ymd(today0()));
+    if (r.amount) flash('#amount-input', r.amount);
+    if (r.item) flash('#item-input', r.item);
+    entrySource = 'photo';
+    closeOcrSheet();
+    const miss = [!r.date && '日付（今日にしています）', !r.amount && '金額'].filter(Boolean);
+    const cardNote = `カード：${cardById(selectedCard).name}${r.cardId ? '' : '（選び直せます）'}`;
+    toast(miss.length
+      ? `📷 読み取りました。${miss.join('・')}は読み取れなかったので確認してね／${cardNote}`
+      : `📷 読み取りました。${cardNote}。確認して「追加する」を押してね`);
+    $('#amount-input').closest('.card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  const photoReview = createReview({
+    box: $('#photo-result'),
+    list: $('#photo-list'),
+    count: $('#photo-count'),
+    addBtn: $('#add-photo-btn'),
+    source: 'photo',
+    icon: '📷',
+    emptyHtml: '<p class="hint">明細の行が見つかりませんでした 🥲</p>',
   });
-  $('#add-parsed-btn').addEventListener('click', () => {
-    const today = ymd(today0());
-    const ok = parsed.filter((p) => p.include && p.amount > 0 && p.date && p.date <= today);
-    if (!ok.length) return toast('💴 金額と日付が入っている決済を選んでください');
-    const now = Date.now();
-    ok.forEach((p, i) => txs.push({
-      id: newId(), date: p.date, cardId: p.cardId, amount: p.amount,
-      item: p.item.trim() || '（品目なし）', source: 'mail', checked: false, created: now + i,
-    }));
-    const skipped = parsed.filter((p) => p.include).length - ok.length;
-    const firstDate = ok[0].date;
-    parsed = [];
-    $('#mail-text').value = '';
-    $('#parse-result').hidden = true;
-    commit();
-    toast(`📩 ${ok.length}件を追加しました${skipped ? `（${skipped}件は金額か日付が無いため除外）` : ''}`, '一覧を見る', () => goToList(firstDate));
+  $('#photo-result-close').addEventListener('click', () => photoReview.clear());
+  ['#photo-camera', '#photo-file'].forEach((sel) => $(sel).addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    handlePhoto(f);
+  }));
+  $('#ocr-cancel').addEventListener('click', closeOcrSheet);
+  $('#ocr-sheet').addEventListener('click', (e) => { if (e.target.id === 'ocr-sheet') closeOcrSheet(); });
+
+  // 設定シートの「写真の読み取り」
+  const readOcrInputs = () => ({ url: $('#ocr-url').value.trim(), key: $('#ocr-key').value.trim() });
+  function fillOcrSettings() {
+    $('#ocr-url').value = ocrConf.url;
+    $('#ocr-key').value = ocrConf.key;
+    $('#ocr-status').textContent = ocrConf.url && ocrConf.key ? '✅ 連携済み' : '未設定（設定手順を見ながら入力してください）';
+  }
+  $('#ocr-save').addEventListener('click', () => {
+    const v = readOcrInputs();
+    const st = $('#ocr-status');
+    if (v.url && !validOcrUrl(v.url)) { st.textContent = '⚠️ URL の形が違うようです（https://script.google.com/macros/s/…/exec）'; return; }
+    if (v.url && !v.key) { st.textContent = '⚠️ 合言葉も入れてください'; return; }
+    ocrConf = v;
+    if (!saveOcrConf()) return toast('⚠️ 保存できませんでした');
+    st.textContent = v.url ? '✅ 保存しました' : '連携を解除しました';
+    toast(v.url ? '💾 写真の読み取り設定を保存しました' : '📷 写真の読み取りの連携を解除しました');
+  });
+  $('#ocr-test').addEventListener('click', async () => {
+    const v = readOcrInputs();
+    const st = $('#ocr-status');
+    if (!v.url || !v.key) { st.textContent = '連携URLと合言葉を入れてください'; return; }
+    if (!validOcrUrl(v.url)) { st.textContent = '⚠️ URL の形が違うようです（https://script.google.com/macros/s/…/exec）'; return; }
+    st.textContent = '🔌 接続しています…';
+    $('#ocr-test').disabled = true;
+    try {
+      const data = await callGas({ action: 'ping' }, undefined, v);
+      st.textContent = data.drive === false
+        ? '⚠️ つながりましたが、Drive API が追加されていません（設定手順②）'
+        : '✅ つながりました！「保存」を押してください';
+    } catch (e) {
+      st.textContent = '⚠️ ' + ocrErrorText(e && e.message);
+    } finally {
+      $('#ocr-test').disabled = false;
+    }
   });
 
   // ---------- 設定 ----------
@@ -726,6 +1021,7 @@
   function openSettings() {
     draft = cards.map((c) => ({ ...c }));
     renderSettingsCards();
+    fillOcrSettings();
     $('#storage-note').textContent = `保存中の決済：${txs.length}件`;
     $('#settings-sheet').hidden = false;
   }
@@ -781,7 +1077,6 @@
     fixCardRefs();
     closeSettings();
     commit();
-    if (!$('#parse-result').hidden && parsed.length) renderParsed();
     const parts = [];
     if (addedCount) parts.push(`${addedCount}枚追加`);
     if (removedCount) parts.push(`${removedCount}枚削除`);
@@ -858,6 +1153,7 @@
 
   // ---------- 起動 ----------
   load();
+  loadOcrConf();
   selectedCard = prefs.lastCard;
   $('#date-input').value = ymd(today0());
   $('#date-input').max = ymd(today0());

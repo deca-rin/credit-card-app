@@ -1,4 +1,4 @@
-const CACHE_NAME = "kurekaki-v2";
+const CACHE_NAME = "kurekaki-v3";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
@@ -8,6 +8,8 @@ const PRECACHE_ASSETS = [
   "./pwa-register.js",
   "./manifest.json",
   "./icon.svg",
+  "./ocr-setup.html",
+  "./gas/Code.gs",
 ];
 
 self.addEventListener("install", (event) => {

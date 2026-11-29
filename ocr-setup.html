@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>📷 写真の読み取り 設定手順｜クレカきろく帳</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#3db37a">
+<style>
+  .guide { padding-bottom: 40px; }
+  .guide h1 { font-size: 21px; }
+  .steps { margin: 0; padding-left: 22px; font-size: 14px; line-height: 1.85; color: var(--text); }
+  .steps li { margin-bottom: 10px; }
+  .steps li::marker { color: var(--primary-dark); font-weight: 800; }
+  .steps b { color: var(--primary-deep); }
+  .steps .note { display: block; font-size: 12.5px; color: var(--sub); }
+  kbd {
+    display: inline-block;
+    padding: 0 7px;
+    border: 2px solid var(--border);
+    border-radius: 8px;
+    background: var(--soft);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 800;
+    color: var(--primary-deep);
+  }
+  .code-box {
+    position: relative;
+    max-height: 260px;
+    overflow: auto;
+    margin: 8px 0 0;
+    padding: 12px;
+    border: 2px solid var(--border);
+    border-radius: 14px;
+    background: #f7fcf9;
+    font-size: 11px;
+    line-height: 1.5;
+    white-space: pre;
+  }
+  .copy-row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  .back { display: inline-block; margin-bottom: 6px; text-decoration: none; }
+  .warn-box { background: var(--warn-bg); border: 2px solid var(--warn-border); border-radius: 14px; padding: 10px 12px; font-size: 13px; color: var(--warn); font-weight: 700; line-height: 1.7; }
+  .qa dt { font-weight: 800; color: var(--primary-deep); font-size: 14px; margin-top: 12px; }
+  .qa dd { margin: 4px 0 0; font-size: 13px; color: var(--sub); line-height: 1.7; }
+</style>
+</head>
+<body>
+<div class="app guide">
+  <a href="./" class="chip-btn back">◀ アプリに戻る</a>
+  <header class="app-header">
+    <h1>📷 写真の読み取り 設定手順</h1>
+    <p class="tagline">最初に一度だけ・10分ほど／無料</p>
+  </header>
+
+  <div class="card">
+    <h2>🧭 しくみ</h2>
+    <p class="desc" style="margin:0">撮影した写真を、<b>あなた自身の Google アカウント</b>に置く小さなプログラム（Google Apps Script）へ送り、Google ドライブの文字認識で文字にします。写真は文字にしたあとすぐ削除されます。料金はかかりません。</p>
+  </div>
+
+  <div class="card">
+    <h2>💻 ① プログラムを作る（パソコン推奨）</h2>
+    <ol class="steps">
+      <li>パソコンのブラウザで <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a> を開き、Google アカウントでログイン</li>
+      <li>左上の <kbd>＋ 新しいプロジェクト</kbd> を押す</li>
+      <li>左上の「無題のプロジェクト」を押して、名前を <b>クレカきろく帳 連携</b> に変更</li>
+      <li>エディタに最初から入っている文字を<b>すべて消して</b>、下のコードを貼り付ける
+        <div class="copy-row">
+          <button type="button" class="chip-btn" id="copy-code">📋 コードをコピー</button>
+          <span class="storage-note" id="copy-status" style="margin:0"></span>
+        </div>
+        <pre class="code-box" id="code-box">読み込み中…</pre>
+      </li>
+      <li>上の 💾（プロジェクトを保存）を押す</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>🧩 ② Drive API を追加する</h2>
+    <ol class="steps">
+      <li>左の列の「サービス」の横にある <kbd>＋</kbd> を押す</li>
+      <li>一覧から <b>Drive API</b> を選んで <kbd>追加</kbd>
+        <span class="note">左の「サービス」の下に「Drive」と表示されればOK</span></li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>🔑 ③ 許可して「合言葉」を出す</h2>
+    <ol class="steps">
+      <li>上のメニューの関数名が <b>setup</b> になっていることを確認して <kbd>▷ 実行</kbd></li>
+      <li>「承認が必要です」→ <kbd>権限を確認</kbd> → 自分のアカウントを選ぶ</li>
+      <li>「このアプリは Google で確認されていません」と出たら、左下の <kbd>詳細</kbd> → <kbd>クレカきろく帳 連携（安全ではないページ）に移動</kbd> → <kbd>許可</kbd>
+        <span class="note">あなた自身が作ったプログラムなので、この警告が出ます。ほかの人のプログラムではこの操作はしないでください。</span></li>
+      <li>下に出る実行ログに <b>「準備OK。アプリに入力する合言葉：○○○○」</b> と表示されたら、その合言葉をメモ</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>🚀 ④ ウェブアプリとして公開する</h2>
+    <ol class="steps">
+      <li>右上の <kbd>デプロイ</kbd> → <kbd>新しいデプロイ</kbd></li>
+      <li>「種類の選択」の ⚙️ を押して <b>ウェブアプリ</b> を選ぶ</li>
+      <li>次のように設定して <kbd>デプロイ</kbd>
+        <span class="note">・次のユーザーとして実行：<b>自分</b><br>・アクセスできるユーザー：<b>全員</b></span></li>
+      <li>表示された <b>ウェブアプリの URL</b>（https://script.google.com/macros/s/…/exec）をコピー</li>
+    </ol>
+    <div class="warn-box">「全員」にしても、合言葉を知らない人は何もできません。URL と合言葉は他の人に教えないでください。</div>
+  </div>
+
+  <div class="card">
+    <h2>📱 ⑤ アプリに入力する</h2>
+    <ol class="steps">
+      <li>アプリの <kbd>⚙️ 設定</kbd> →「📷 写真の読み取り」</li>
+      <li>「連携URL」にウェブアプリの URL、「合言葉」に③の合言葉を入れる</li>
+      <li><kbd>🔌 接続テスト</kbd> で「つながりました」と出たら <kbd>💾 保存</kbd></li>
+    </ol>
+    <p class="desc" style="margin:6px 0 0">URL をスマホに送るには、自分宛てのメールや LINE などに貼るのが簡単です。</p>
+  </div>
+
+  <div class="card">
+    <h2>❓ うまくいかないとき</h2>
+    <dl class="qa">
+      <dt>「合言葉が違います」と出る</dt>
+      <dd>③の合言葉をもう一度確認してください。忘れたときは、関数 <b>setup</b> をもう一度実行すると同じ合言葉が表示されます（作り直すときは <b>resetKey</b>）。</dd>
+      <dt>「Drive API が追加されていません」と出る</dt>
+      <dd>②をやり直してから、④の「デプロイを管理」で新しいバージョンとしてデプロイし直してください。</dd>
+      <dt>「つながりません」と出る</dt>
+      <dd>URL の最後が <b>/exec</b> になっているか、④で「アクセスできるユーザー：全員」にしたかを確認してください。</dd>
+      <dt>コードを貼り直したのに反映されない</dt>
+      <dd><kbd>デプロイ</kbd> → <kbd>デプロイを管理</kbd> → ✏️ → バージョン「新バージョン」→ <kbd>デプロイ</kbd> で更新します（URL は変わりません）。</dd>
+      <dt>写真はどこに残りますか？</dt>
+      <dd>文字にするあいだだけ、あなたの Google ドライブに一時ファイルができ、すぐに削除されます。</dd>
+    </dl>
+  </div>
+</div>
+
+<script>
+(async () => {
+  const box = document.getElementById('code-box');
+  const status = document.getElementById('copy-status');
+  let code = '';
+  try {
+    const res = await fetch('gas/Code.gs', { cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status);
+    code = await res.text();
+    box.textContent = code;
+  } catch (_) {
+    box.textContent = 'コードを読み込めませんでした。通信できる状態でもう一度開いてください。';
+  }
+  document.getElementById('copy-code').addEventListener('click', async () => {
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      status.textContent = '✅ コピーしました';
+    } catch (_) {
+      const r = document.createRange();
+      r.selectNodeContents(box);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+      status.textContent = '選択しました。コピーしてください';
+    }
+  });
+})();
+</script>
+</body>
+</html>

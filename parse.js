@@ -75,6 +75,10 @@
       if ((m = /(\d{1,2})日前/.exec(t))) return hit(m, addDays(today, -Number(m[1])));
     }
     if ((m = /(\d{4})\s*[\/年.\-]\s*(\d{1,2})\s*[\/月.\-]\s*(\d{1,2})\s*日?/.exec(t)) && (d = mkDate(+m[1], +m[2], +m[3]))) return hit(m, d);
+    // 令和（R8.11.28 / 令和8年11月28日）
+    if ((m = /(?:令和|R)\s*(\d{1,2})\s*[年.\/]\s*(\d{1,2})\s*[月.\/]\s*(\d{1,2})\s*日?/.exec(t)) && (d = mkDate(2018 + Number(m[1]), +m[2], +m[3]))) return hit(m, d);
+    // 年が2桁（26/11/28）
+    if ((m = /(^|[^\d])(\d{2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(\d{1,2})(?!\d)/.exec(t)) && (d = mkDate(2000 + Number(m[2]), +m[3], +m[4]))) return hit(m, d, true);
     if ((m = /(\d{1,2})\s*月\s*(\d{1,2})\s*日?/.exec(t)) && (d = guessYear(+m[1], +m[2], today))) return hit(m, d);
     if ((m = /(^|[^\d,.\/])(\d{1,2})\/(\d{1,2})(?![\d\/])/.exec(t)) && (d = guessYear(+m[2], +m[3], today))) return hit(m, d, true);
     if ((m = /(^|[^\d,月])(\d{1,2})\s*日(?!前)/.exec(t)) && (d = guessMonth(+m[2], today))) return hit(m, d, true);
@@ -202,7 +206,175 @@
     return res;
   }
 
-  const api = { ymd, startOfDay, addDays, toInt, normalizeWidth, normalizeNums, mixedNum, findDate, findAmount, cardTerms, detectCard, cleanItem, parseVoice, parseMail };
+  // ---------- 写真（レシート・カード利用明細書）の文字認識結果 ----------
+  // 半角カナ→全角、全角英数→半角などをまとめて整える
+  const ocrNormalize = (s) => normalizeWidth(String(s || '').normalize('NFKC'))
+    .replace(/\r/g, '')
+    .replace(/[ \t]+/g, ' ');
+  const ocrLines = (t) => t.split('\n').map((s) => s.trim()).filter(Boolean);
+  const LETTERS = /[ぁ-んァ-ヶー一-龥A-Za-z]/g;
+  const letterCount = (s) => (s.match(LETTERS) || []).length;
+
+  // 行の中の「金額らしい数字」を前から順に返す（日付・時刻・電話番号・個数は除く）
+  function moneyTokens(s) {
+    const re = /(¥\s*\*?\s*)?(\d{1,3}(?:,\d{3})+|\d+)(\s*(?:円|点|個|回|%|件|枚|本|g|kg|ml|L))?/g;
+    const out = [];
+    let m;
+    while ((m = re.exec(s))) {
+      const yenMark = !!m[1];
+      const unit = (m[3] || '').trim();
+      if (unit && unit !== '円') continue;
+      const end = m.index + m[0].length;
+      const prev = s[m.index - 1] || '';
+      const prev2 = s[m.index - 2] || '';
+      const next2 = s.slice(end, end + 2);
+      if (!yenMark) {
+        if (/[\/:]/.test(prev) || /\d/.test(prev)) continue;
+        if (/[-.]/.test(prev) && /\d/.test(prev2)) continue;
+        if (/^[\/:]/.test(next2) || /^[-.]\d/.test(next2)) continue;
+      }
+      out.push({
+        index: m.index,
+        len: m[0].length,
+        value: toInt(m[2]),
+        marked: yenMark || unit === '円' || m[2].includes(','),
+        digits: m[2].replace(/,/g, '').length,
+      });
+    }
+    return out;
+  }
+  const onlyMoney = (line) => /^[¥*\s]*(\d{1,3}(?:,\d{3})+|\d+)\s*円?\s*-?$/.test(line);
+
+  // 合計金額：優先度の高い見出しから順に探す
+  const TOTAL_KEYS = [
+    /合\s*計|総\s*計/,
+    /(?:利用|請求|支払い?|買上げ?|会計)\s*(?:金額|額|計|合計)|お会計|クレジット|カード\s*(?:支払|決済|売上)/,
+  ];
+  // 「合計(税込)」は対象のまま、消費税の内訳行などは除外
+  const TOTAL_EXCLUDE = /小\s*計|預|釣|対象|消費税|内税|外税|税額|税率|課税|ポイント|残高|点数|割引|値引|差引/;
+  function findReceiptTotal(lines) {
+    for (const key of TOTAL_KEYS) {
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (!key.test(line) || TOTAL_EXCLUDE.test(line)) continue;
+        const toks = moneyTokens(line).filter((x) => x.value > 0);
+        if (toks.length) return toks[toks.length - 1].value;
+        // 金額が次の行に分かれている場合
+        for (let j = i + 1; j <= i + 2 && j < lines.length; j++) {
+          if (onlyMoney(lines[j])) return moneyTokens(lines[j])[0].value;
+        }
+      }
+    }
+    // 見つからなければ、¥・円・桁区切りのある金額のうち一番大きいもの
+    let best = 0;
+    lines.forEach((line) => {
+      if (/預|釣|ポイント|残高|TEL|電話/.test(line)) return;
+      moneyTokens(line).forEach((x) => { if (x.marked && x.value > best) best = x.value; });
+    });
+    return best || null;
+  }
+
+  // 店名：「加盟店名：」などの見出しがあればそれ、なければ上の方の行から
+  const STORE_LABEL = /(?:加盟店名?|店舗名|店名|利用先|ご利用店)\s*[:：]?\s*(.+)/;
+  const STORE_SKIP = /領収|レシート|receipt|明細|控|伝票|ありがと|いらっしゃ|TEL|Tel|tel|FAX|電話|〒|登録番号|^T\d|http|www|\.com|\.jp|毎度|お客様|様$|No\.|レジ|担当|責|営業時間|※/;
+  function findStoreName(lines) {
+    for (const line of lines.slice(0, 15)) {
+      const m = STORE_LABEL.exec(line);
+      if (m && letterCount(m[1]) >= 2) return m[1].trim().slice(0, 30);
+    }
+    const head = lines.slice(0, 8).filter((line) =>
+      letterCount(line) >= 2 && !STORE_SKIP.test(line) && !findDate(line, {}) && !moneyTokens(line).some((x) => x.marked));
+    if (!head.length) return '';
+    let name = head[0];
+    const next = head[1];
+    if (next && !/店/.test(name) && /店$/.test(next) && next.length <= 15) name += ' ' + next;
+    return name.replace(/[*=_\-]{2,}/g, '').trim().slice(0, 30);
+  }
+
+  // カード：下4桁（****1234）か、カード・クレジット関連の行に書かれたカード名
+  function detectOcrCard(t, cards) {
+    const list = cards || [];
+    const re = /(?:[*xX●・#]{2,}[\s-]*){1,4}(\d{4})(?!\d)|下\s*4\s*桁\s*[:：]?\s*(\d{4})/g;
+    let m;
+    while ((m = re.exec(t))) {
+      const d4 = m[1] || m[2];
+      const c = list.find((x) => x.last4 && x.last4 === d4);
+      if (c) return c.id;
+    }
+    const cardLines = ocrLines(t).filter((l) => /カード|クレジット|CARD|Card|VISA|Visa|JCB|Master|AMEX|American|Diners|会社/.test(l)).join('\n');
+    const found = cardLines && detectCard(cardLines, list);
+    return found ? found.card.id : null;
+  }
+
+  function parseReceipt(raw, opts) {
+    const o = opts || {};
+    const t = ocrNormalize(raw);
+    const lines = ocrLines(t);
+    const out = {};
+    const today = ymd(startOfDay(o.today));
+    const d = findDate(t, { today: o.today });
+    if (d && d.value <= today) out.date = d.value;
+    const amount = findReceiptTotal(lines);
+    if (amount) out.amount = amount;
+    const store = findStoreName(lines);
+    if (store) out.item = store;
+    const cardId = detectOcrCard(t, o.cards);
+    if (cardId) out.cardId = cardId;
+    return out;
+  }
+
+  // カード利用明細書：「日付 … 店名 … 金額」の行を1件ずつ読む
+  const STATEMENT_NOISE = /\s*(?:ご?本人|家族|1回払い?|一括|リボ|分割|\d+回(?:払い?)?|ボーナス|ショッピング|国内|海外)\s*/g;
+  const STATEMENT_HEADER = /利用日|利用店|利用者|支払区分|支払回数|利用金額|支払金額|明細|合計|請求|摘要|内容|様/;
+  function parseStatement(raw, opts) {
+    const o = opts || {};
+    const t = ocrNormalize(raw);
+    const lines = ocrLines(t);
+    const dateOpts = { today: o.today };
+    const rows = [];
+    for (const line of lines) {
+      const m = /^((?:(?:令和|R)?\s*\d{1,4}\s*[\/年.\-]\s*)?\d{1,2}\s*[\/月.\-]\s*\d{1,2}\s*日?)\s*(.*)$/.exec(line);
+      if (!m) continue;
+      const d = findDate(m[1], dateOpts);
+      if (!d) continue;
+      const rest = m[2];
+      const toks = moneyTokens(rest);
+      const marked = toks.filter((x) => x.marked);
+      const pick = marked[0] || toks.filter((x) => x.digits >= 3).pop();
+      if (!pick) continue;
+      let item = rest.slice(0, pick.index).replace(STATEMENT_NOISE, ' ').replace(/\s+/g, ' ').trim();
+      if (!item) item = rest.slice(pick.index + pick.len).replace(/[\d,¥円]+/g, ' ').replace(STATEMENT_NOISE, ' ').replace(/\s+/g, ' ').trim();
+      rows.push({ date: d.value, amount: pick.value, item: item.slice(0, 40) });
+    }
+    if (rows.length >= 2) return rows;
+
+    // 表が列ごとに読まれた場合（日付だけの行・金額だけの行が並ぶ）
+    const dateOnly = [], moneyOnly = [], names = [];
+    for (const line of lines) {
+      const d = /^(?:\d{2,4}\s*[\/.\-]\s*)?\d{1,2}\s*[\/.\-月]\s*\d{1,2}\s*日?$/.test(line) && findDate(line, dateOpts);
+      if (d) dateOnly.push(d.value);
+      else if (onlyMoney(line)) moneyOnly.push(moneyTokens(line)[0].value);
+      else if (letterCount(line) >= 2 && !STATEMENT_HEADER.test(line)) names.push(line.replace(STATEMENT_NOISE, ' ').trim());
+    }
+    if (dateOnly.length >= 2 && dateOnly.length === moneyOnly.length) {
+      const useNames = names.length === dateOnly.length;
+      return dateOnly.map((date, i) => ({ date, amount: moneyOnly[i], item: useNames ? names[i].slice(0, 40) : '' }));
+    }
+    return rows;
+  }
+
+  // 写真1枚の結果：明細の行が2件以上あれば「明細書」、そうでなければ「レシート」
+  function parsePhotoText(raw, opts) {
+    const o = opts || {};
+    const rows = parseStatement(raw, o);
+    if (rows.length >= 2) {
+      const cardId = detectOcrCard(ocrNormalize(raw), o.cards);
+      return { kind: 'statement', rows: rows.map((r) => ({ ...r, cardId })) };
+    }
+    return { kind: 'receipt', receipt: parseReceipt(raw, o) };
+  }
+
+  const api = { ymd, startOfDay, addDays, toInt, normalizeWidth, normalizeNums, mixedNum, findDate, findAmount, cardTerms, detectCard, cleanItem, parseVoice, parseMail, ocrNormalize, moneyTokens, parseReceipt, parseStatement, parsePhotoText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CardParse = api;
 })(typeof window !== 'undefined' ? window : this);

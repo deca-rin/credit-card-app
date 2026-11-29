@@ -80,6 +80,28 @@
       <div class="selected-line" id="selected-line"></div>
     </div>
 
+    <div class="card photo-card">
+      <h2>📷 レシート・明細書を読み取る</h2>
+      <div class="photo-btns">
+        <label class="photo-btn main">
+          <input type="file" accept="image/*" capture="environment" class="visually-hidden" id="photo-camera">
+          <span class="ico">📷</span>撮影する
+        </label>
+        <label class="photo-btn">
+          <input type="file" accept="image/*" class="visually-hidden" id="photo-file">
+          <span class="ico">🖼️</span>写真を選ぶ
+        </label>
+      </div>
+      <p class="photo-hint">明るい場所で、レシート全体（明細書は表の部分）を真上から撮ると読み取りやすくなります</p>
+    </div>
+
+    <div class="card" id="photo-result" hidden>
+      <h2>🧾 明細書の読み取り結果 <span class="pill" id="photo-count"></span></h2>
+      <div id="photo-list"></div>
+      <button type="button" class="primary-btn" id="add-photo-btn">＋ 追加する</button>
+      <button type="button" class="text-btn" id="photo-result-close">閉じる</button>
+    </div>
+
     <button type="button" class="voice-all-btn" id="voice-all-btn">
       <span class="voice-icon">🎙️</span>
       <span><b>まとめて音声入力</b><small>例：「きのう スーパーで 3,280円」</small></span>
@@ -116,6 +138,10 @@
       </div>
       <button type="button" class="primary-btn" id="add-btn">＋ 追加する</button>
     </div>
+    <details class="card ocr-raw" id="ocr-raw" hidden>
+      <summary>📄 写真から読み取った文字を見る</summary>
+      <pre id="ocr-raw-text"></pre>
+    </details>
     <p class="hint">🎤 を押して話すと、その項目だけ音声で入力できます</p>
   </section>
 
@@ -174,6 +200,24 @@
   </div>
 </div>
 
+<!-- 写真の読み取りシート -->
+<div class="sheet-backdrop" id="ocr-sheet" hidden>
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <h2 id="ocr-title">📷 写真を読み取っています…</h2>
+    <img id="ocr-preview" class="ocr-preview" alt="撮影した写真">
+    <ol class="ocr-steps" id="ocr-steps">
+      <li data-step="resize">写真を小さくしています</li>
+      <li data-step="ocr">Google で文字にしています</li>
+      <li data-step="parse">日付・金額・店名を判定しています</li>
+    </ol>
+    <p class="voice-note" id="ocr-note"></p>
+    <div class="nav-row">
+      <button type="button" class="secondary-btn" id="ocr-cancel">やめる</button>
+    </div>
+  </div>
+</div>
+
 <!-- 決済の編集シート -->
 <div class="sheet-backdrop" id="edit-sheet" hidden>
   <div class="sheet">
@@ -215,6 +259,22 @@
       <button type="button" class="secondary-btn" id="settings-cancel">キャンセル</button>
       <button type="button" class="primary-btn" id="settings-save">💾 カードを保存</button>
     </div>
+
+    <div class="sub-h" id="ocr-settings">📷 写真の読み取り（Google 連携・無料）</div>
+    <p class="desc">レシートや明細書の写真を、ご自身の Google アカウントで文字にします。最初に一度だけ設定が必要です。<a href="ocr-setup.html" target="_blank" rel="noopener">📖 設定手順を見る</a></p>
+    <div class="form-row">
+      <label for="ocr-url">連携URL（ウェブアプリの URL）</label>
+      <input type="text" id="ocr-url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec">
+    </div>
+    <div class="form-row">
+      <label for="ocr-key">合言葉</label>
+      <input type="text" id="ocr-key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="設定手順③で表示された合言葉">
+    </div>
+    <div class="nav-row">
+      <button type="button" class="secondary-btn" id="ocr-test">🔌 接続テスト</button>
+      <button type="button" class="primary-btn" id="ocr-save">💾 保存</button>
+    </div>
+    <p class="storage-note" id="ocr-status"></p>
 
     <div class="sub-h">💾 データ</div>
     <p class="desc">データはこの端末（ブラウザ）の中だけに保存されます。機種変更などに備えて、ときどきバックアップしてね。</p>
